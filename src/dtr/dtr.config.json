@@ -1,0 +1,55 @@
+{
+  "meta": {
+    "version": "0.1",
+    "status": "draft",
+    "editable": false,
+    "description": "Global DTR base config (DO NOT EDIT BY STORE)"
+  },
+
+  "default": {
+    "h1": "今すぐ見せます",
+    "sub": "対応可能な情報を表示します",
+    "cta": "見せて"
+  },
+
+  "dimensions": {
+    "weather": {
+      "rain": {
+        "h1": "雨でも大丈夫です",
+        "sub": "移動少なめで案内",
+        "cta": "見せて"
+      },
+      "typhoon": {
+        "h1": "本日も営業しています",
+        "sub": "安全に対応できる範囲で",
+        "cta": "見る"
+      }
+    },
+
+    "area": {
+      "downtown": {
+        "h1": "今すぐ案内できます",
+        "sub": "近くで対応可能",
+        "cta": "見せて"
+      },
+      "suburb": {
+        "h1": "予約できます",
+        "sub": "落ち着いて対応",
+        "cta": "見る"
+      }
+    },
+
+    "user": {
+      "first": {
+        "h1": "はじめてでも大丈夫",
+        "sub": "流れは簡単です",
+        "cta": "見せて"
+      },
+      "repeat": {
+        "h1": "いつもの感じで",
+        "sub": "前回と同じ流れ",
+        "cta": "見る"
+      }
+    }
+  }
+}
