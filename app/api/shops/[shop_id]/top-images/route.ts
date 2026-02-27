@@ -17,10 +17,7 @@ export async function GET(
     return NextResponse.json({ images: [] })
   }
 
-  const images = [
-    ...(profile.cover_urls_md ?? []),
-    ...(profile.cover_urls_sm ?? []),
-  ]
+  const images = (profile.cover_urls_md ?? []).slice(0, 3)
 
   return NextResponse.json({ images })
 }

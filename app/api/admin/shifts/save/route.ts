@@ -4,16 +4,8 @@ import { createServerClient } from '@supabase/ssr'
 import { getAdminShopId } from '@/lib/admin/getShopId'
 
 type EditShift =
-  | {
-      type: 'time'
-      start: string
-      end: string
-      memo?: string
-    }
-  | {
-      type: 'holiday'
-      memo?: string
-    }
+  | { type: 'time'; start: string; end: string; memo?: string }
+  | { type: 'holiday'; memo?: string }
 
 type SaveRequest = {
   girlId: string
@@ -22,21 +14,41 @@ type SaveRequest = {
 }
 
 /* =========================
-   JST → UTC ISO
+   JST → UTC
 ========================= */
-function toUtcIso(dateYmd: string, hhmm: string): string {
-  const d = new Date(`${dateYmd}T${hhmm}:00+09:00`)
-  return d.toISOString()
+function toUtcIso(dateYmd: string, hhmm: string) {
+  return new Date(`${dateYmd}T${hhmm}:00+09:00`).toISOString()
 }
 
 /* =========================
-   夜跨ぎ対応
+   夜跨ぎ
 ========================= */
 function resolveEndDate(dateYmd: string, start: string, end: string) {
   if (end < start) {
-    const base = new Date(`${dateYmd}T00:00:00+09:00`)
-    base.setDate(base.getDate() + 1)
-    return base.toISOString().slice(0, 10)
+    const d = new Date(`${dateYmd}T00:00:00+09:00`)
+    d.setDate(d.getDate() + 1)
+    return d.toISOString().slice(0, 10)
+  }
+  return dateYmd
+}
+
+/* =========================
+   business_date 正規化
+========================= */
+function resolveBusinessDate(
+  dateYmd: string,
+  startHm: string,
+  businessFrom: string,
+  businessTo: string
+) {
+  // 深夜営業判定
+  if (businessTo < businessFrom) {
+    // 例：18:00〜03:00
+    if (startHm < businessTo) {
+      const d = new Date(`${dateYmd}T00:00:00+09:00`)
+      d.setDate(d.getDate() - 1)
+      return d.toISOString().slice(0, 10)
+    }
   }
   return dateYmd
 }
@@ -58,36 +70,32 @@ export async function POST(req: Request) {
 
   const shopId = await getAdminShopId()
 
-  let body: SaveRequest
-  try {
-    body = (await req.json()) as SaveRequest
-  } catch {
-    return NextResponse.json({ ok: false, error: 'invalid_json' }, { status: 400 })
-  }
-
+  const body = (await req.json()) as SaveRequest
   const { girlId, dateYmd, editedShifts } = body
 
   if (!girlId || !dateYmd) {
-    return NextResponse.json({ ok: false, error: 'invalid_params' }, { status: 400 })
+    return NextResponse.json({ ok: false }, { status: 400 })
   }
+
+  /* 営業時間取得 */
+  const { data: shopProfile } = await supabase
+    .from('shop_profiles')
+    .select('business_from, business_to')
+    .eq('shop_id', shopId)
+    .single()
+
+  const businessFrom = shopProfile?.business_from ?? '10:00'
+  const businessTo = shopProfile?.business_to ?? '04:00'
 
   const s = editedShifts?.[0]
 
-  /* =========================
-     未設定 → DELETE
-  ========================= */
   if (!s) {
-    const { error } = await supabase
+    await supabase
       .from('shifts')
       .delete()
       .eq('shop_id', shopId)
       .eq('therapist_id', girlId)
-      .eq('business_date', dateYmd) // ← 修正
-
-    if (error) {
-      console.error('[shifts/save delete]', error)
-      return NextResponse.json({ ok: false, error: 'delete_failed' }, { status: 500 })
-    }
+      .eq('business_date', dateYmd)
 
     return NextResponse.json({ ok: true })
   }
@@ -97,42 +105,46 @@ export async function POST(req: Request) {
       ? s.memo.trim()
       : null
 
-  let payload: any
-
   if (s.type === 'holiday') {
-    payload = {
-      shop_id: shopId,
-      therapist_id: girlId,
-      business_date: dateYmd,   // ✅ 追加
-      date: dateYmd,
-      status: 'holiday',
-      start_time: null,
-      end_time: null,
-      memo,
-    }
-  } else {
-    const endDate = resolveEndDate(dateYmd, s.start, s.end)
+    await supabase.from('shifts').upsert(
+      {
+        shop_id: shopId,
+        therapist_id: girlId,
+        business_date: dateYmd,
+        date: dateYmd,
+        status: 'holiday',
+        start_time: null,
+        end_time: null,
+        memo,
+      },
+      { onConflict: 'shop_id,therapist_id,business_date' }
+    )
 
-    payload = {
+    return NextResponse.json({ ok: true })
+  }
+
+  const endDate = resolveEndDate(dateYmd, s.start, s.end)
+
+  const normalizedBusinessDate = resolveBusinessDate(
+    dateYmd,
+    s.start,
+    businessFrom,
+    businessTo
+  )
+
+  await supabase.from('shifts').upsert(
+    {
       shop_id: shopId,
       therapist_id: girlId,
-      business_date: dateYmd,   // ✅ 追加
+      business_date: normalizedBusinessDate,
       date: dateYmd,
       status: 'time',
       start_time: toUtcIso(dateYmd, s.start),
       end_time: toUtcIso(endDate, s.end),
       memo,
-    }
-  }
-
-  const { error } = await supabase.from('shifts').upsert(payload, {
-    onConflict: 'shop_id,therapist_id,business_date', // ✅ 修正
-  })
-
-  if (error) {
-    console.error('[shifts/save upsert]', error)
-    return NextResponse.json({ ok: false, error: 'upsert_failed' }, { status: 500 })
-  }
+    },
+    { onConflict: 'shop_id,therapist_id,business_date' }
+  )
 
   return NextResponse.json({ ok: true })
 }

@@ -58,6 +58,7 @@ function resolveEndDateYmd(params: {
   const base = parseDateJst(dateYmd)
   if (!base) return dateYmd
 
+  // 夜跨ぎ（例: 22:00 -> 02:00）は翌日扱い
   if (endHm < startHm) {
     return formatYmdJst(base.add(1, 'day'))
   }
@@ -66,6 +67,8 @@ function resolveEndDateYmd(params: {
 
 /* =========================================
    GET
+   週間表示は「business_date（営業日）」基準で取得する
+   ※start_time基準に変えるとUIの営業日タブとズレて壊れやすい
 ========================================= */
 
 export async function GET(req: Request) {
@@ -87,15 +90,16 @@ export async function GET(req: Request) {
   const weekEndExclusive = weekStart.add(7, 'day')
   const weekEndStr = formatYmdJst(weekEndExclusive)
 
-  /* shop profile */
+  /* shop profile（未作成でも落とさない） */
   const { data: shopProfile, error: shopErr } = await supabase
     .from('shop_profiles')
     .select('business_from, business_to')
     .eq('shop_id', shopId)
-    .single()
+    .maybeSingle()
 
   if (shopErr) {
-    return NextResponse.json({ error: 'shop_profile_failed' }, { status: 500 })
+    console.error('[ADMIN_SHIFTS_WEEK shop_profiles]', shopErr)
+    // 500にせず既定値で続行（壊さない）
   }
 
   /* girls */
@@ -107,13 +111,15 @@ export async function GET(req: Request) {
     .order('sort_order')
 
   if (girlsErr || !girls) {
+    console.error('[ADMIN_SHIFTS_WEEK girls]', girlsErr)
     return NextResponse.json({ error: 'girls_fetch_failed' }, { status: 500 })
   }
 
   /* shifts - business_date基準 */
   const { data: shifts, error: shiftsErr } = await supabase
     .from('shifts')
-    .select(`
+    .select(
+      `
       id,
       therapist_id,
       business_date,
@@ -121,12 +127,14 @@ export async function GET(req: Request) {
       start_time,
       end_time,
       memo
-    `)
+    `
+    )
     .eq('shop_id', shopId)
     .gte('business_date', weekStartStr)
     .lt('business_date', weekEndStr)
 
   if (shiftsErr) {
+    console.error('[ADMIN_SHIFTS_WEEK shifts]', shiftsErr)
     return NextResponse.json({ error: 'shifts_fetch_failed' }, { status: 500 })
   }
 
@@ -138,7 +146,7 @@ export async function GET(req: Request) {
       .filter((s) => s.therapist_id === g.id)
       .map((s) => ({
         id: s.id,
-        date: s.business_date,
+        date: s.business_date, // ✅ 週間表示のタブ基準（営業日）
         status: s.status as ShiftStatus,
         start_at: s.start_time,
         end_at: s.end_time,
@@ -158,13 +166,19 @@ export async function GET(req: Request) {
 
 /* =========================================
    POST
+   business_date は「管理画面で指定した dateYmd」をそのまま保存（店舗の営業時間ルールで統一済み前提）
 ========================================= */
 
 export async function POST(req: Request) {
   const supabase = createClient()
   const shopId = await getAdminShopId()
 
-  const body = (await req.json()) as Partial<SaveBody>
+  let body: Partial<SaveBody>
+  try {
+    body = (await req.json()) as Partial<SaveBody>
+  } catch {
+    return NextResponse.json({ error: 'invalid_json' }, { status: 400 })
+  }
 
   const therapistId = body.therapist_id
   const dateYmd = body.date
@@ -172,6 +186,7 @@ export async function POST(req: Request) {
   const memo = typeof body.memo === 'string' ? body.memo : null
 
   if (!therapistId || !dateYmd || !isValidYmd(dateYmd)) {
+    console.error('[ADMIN_SHIFTS_WEEK POST invalid_input]', body)
     return NextResponse.json({ error: 'invalid_input' }, { status: 400 })
   }
 
@@ -179,12 +194,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'status invalid' }, { status: 400 })
   }
 
-  
-if (!dateYmd || !isValidYmd(dateYmd)) {
-  console.error('INVALID DATE BODY:', body)
-  return NextResponse.json({ error: 'date invalid' }, { status: 400 })
-}
-  /* 既存取得 - business_date基準 */
+  /* 既存取得 - business_date基準（ここは絶対に揺らさない） */
   const { data: existing, error: existErr } = await supabase
     .from('shifts')
     .select('id')
@@ -194,6 +204,7 @@ if (!dateYmd || !isValidYmd(dateYmd)) {
     .maybeSingle()
 
   if (existErr) {
+    console.error('[ADMIN_SHIFTS_WEEK POST lookup_failed]', existErr)
     return NextResponse.json({ error: 'shift_lookup_failed' }, { status: 500 })
   }
 
@@ -209,17 +220,21 @@ if (!dateYmd || !isValidYmd(dateYmd)) {
       memo,
     }
 
-    if (existing?.id) {
-      await supabase.from('shifts').update(payload).eq('id', existing.id)
-    } else {
-      await supabase.from('shifts').insert(payload)
+    const { error } = existing?.id
+      ? await supabase.from('shifts').update(payload).eq('id', existing.id)
+      : await supabase.from('shifts').insert(payload)
+
+    if (error) {
+      console.error('[ADMIN_SHIFTS_WEEK POST holiday_save_failed]', error)
+      return NextResponse.json({ error: 'save_failed' }, { status: 500 })
     }
 
     return NextResponse.json({ ok: true })
   }
 
-  const startHm = (body as any).start_at
-  const endHm = (body as any).end_at
+  // time
+  const startHm = (body as any).start_at as string | undefined
+  const endHm = (body as any).end_at as string | undefined
 
   if (!startHm || !endHm || !isValidHm(startHm) || !isValidHm(endHm)) {
     return NextResponse.json({ error: 'time_invalid' }, { status: 400 })
@@ -229,11 +244,7 @@ if (!dateYmd || !isValidYmd(dateYmd)) {
     return NextResponse.json({ error: 'start_end_same' }, { status: 400 })
   }
 
-  const endDateYmd = resolveEndDateYmd({
-    dateYmd,
-    startHm,
-    endHm,
-  })
+  const endDateYmd = resolveEndDateYmd({ dateYmd, startHm, endHm })
 
   const startTs = buildJstDateTime(dateYmd, startHm)
   const endTs = buildJstDateTime(endDateYmd, endHm)
@@ -253,10 +264,13 @@ if (!dateYmd || !isValidYmd(dateYmd)) {
     memo,
   }
 
-  if (existing?.id) {
-    await supabase.from('shifts').update(payload).eq('id', existing.id)
-  } else {
-    await supabase.from('shifts').insert(payload)
+  const { error } = existing?.id
+    ? await supabase.from('shifts').update(payload).eq('id', existing.id)
+    : await supabase.from('shifts').insert(payload)
+
+  if (error) {
+    console.error('[ADMIN_SHIFTS_WEEK POST time_save_failed]', error)
+    return NextResponse.json({ error: 'save_failed' }, { status: 500 })
   }
 
   return NextResponse.json({ ok: true })

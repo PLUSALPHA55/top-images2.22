@@ -47,31 +47,28 @@ export function canFitAtTime(params: {
 }): FitResult {
   const { at, shift, blocks, shortestCourseMinutes } = params
 
-  // 異常値防御
-  if (!at || !shift.start || !shift.end) {
-    return { ok: false, finishAt: null }
-  }
 
-  if (shortestCourseMinutes <= 0) {
-    return { ok: false, finishAt: null }
-  }
 
-  if (shift.end <= shift.start) {
+  if (!at || !shift.start || !shift.end)
     return { ok: false, finishAt: null }
-  }
+
+  if (shortestCourseMinutes <= 0)
+    return { ok: false, finishAt: null }
+
+  if (shift.end <= shift.start)
+    return { ok: false, finishAt: null }
 
   // シフト外
-  if (at < shift.start || at >= shift.end) {
+  if (at < shift.start || at >= shift.end)
     return { ok: false, finishAt: null }
-  }
 
   const finish = dayjs(at)
     .add(shortestCourseMinutes, 'minute')
     .toDate()
 
-  if (finish > shift.end) {
+  // 🔥 終了ピッタリOK（<=）
+  if (finish.getTime() > shift.end.getTime())
     return { ok: false, finishAt: null }
-  }
 
   const safeBlocks = normalizeBlocks(blocks)
 
@@ -79,16 +76,15 @@ export function canFitAtTime(params: {
     const overlap =
       at < block.end && finish > block.start
 
-    if (overlap) {
+    if (overlap)
       return { ok: false, finishAt: null }
-    }
   }
 
   return { ok: true, finishAt: finish }
 }
 
 /* =========================================
-   シフト内の空き枠生成（完全安全版）
+   シフト内の空き枠生成（完全安定版）
 ========================================= */
 
 export function generateAvailableSlots(params: {
@@ -106,7 +102,6 @@ export function generateAvailableSlots(params: {
 
   const result: Date[] = []
 
-  // 安全装置①
   if (!shift.start || !shift.end) return result
   if (shift.end <= shift.start) return result
   if (shortestCourseMinutes <= 0) return result
@@ -115,7 +110,11 @@ export function generateAvailableSlots(params: {
   const shiftStart = dayjs(shift.start)
   const shiftEnd = dayjs(shift.end)
 
-  // 最大ループ制限（48時間分まで許容）
+console.log('SHIFT_DEBUG', {
+  start: shiftStart.toISOString(),
+  end: shiftEnd.toISOString(),
+})
+
   const maxIterations =
     Math.ceil(
       shiftEnd.diff(shiftStart, 'minute') /
@@ -125,11 +124,18 @@ export function generateAvailableSlots(params: {
   let cursor = shiftStart
   let count = 0
 
-  while (cursor.isBefore(shiftEnd)) {
+  while (true) {
     if (count > maxIterations) {
       console.error('[SLOT_LOOP_GUARD]')
       break
     }
+
+    // 🔥 終了ピッタリOKロジック
+    const courseEnd = cursor
+      .add(shortestCourseMinutes, 'minute')
+
+    if (courseEnd.valueOf() > shiftEnd.valueOf())
+      break
 
     const at = cursor.toDate()
 
@@ -152,7 +158,7 @@ export function generateAvailableSlots(params: {
 }
 
 /* =========================================
-   次に入れる時間を探す（完全安全版）
+   次に入れる時間を探す（完全安定版）
 ========================================= */
 
 export function findNextAvailableTime(params: {
@@ -191,11 +197,18 @@ export function findNextAvailableTime(params: {
 
   let loopCount = 0
 
-  while (cursor.isBefore(shiftEnd)) {
+  while (true) {
     if (loopCount > maxLoops) {
       console.error('[NEXT_TIME_LOOP_GUARD]')
       break
     }
+
+    const courseEnd = cursor
+      .add(shortestCourseMinutes, 'minute')
+
+    // 🔥 終了ピッタリOK
+    if (courseEnd.valueOf() > shiftEnd.valueOf())
+      break
 
     const at = cursor.toDate()
 
@@ -206,9 +219,7 @@ export function findNextAvailableTime(params: {
       shortestCourseMinutes,
     })
 
-    if (ok) {
-      return at
-    }
+    if (ok) return at
 
     cursor = cursor.add(intervalMinutes, 'minute')
     loopCount++
