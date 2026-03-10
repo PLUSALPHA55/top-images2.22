@@ -106,22 +106,24 @@ const businessToMin  = Number(businessTo.slice(3, 5))
 // UIで選択された日付を一旦JST基準日にする
 let businessBaseJst = dayjs(dateParam).startOf('day')
 
+// 現在JST
+const nowJst = dayjs()
 
-
-// 深夜帯（閉店時刻未満）は前日営業扱い
 if (crossesMidnight) {
-  // 00:00〜閉店時刻の間なら前日営業
-  const nowJst = dayjs()
+
+  const closeTimeToday = businessBaseJst
+    .hour(businessToHour)
+    .minute(businessToMin)
+    .second(0)
+
   const isEarlyMorning =
-    nowJst.hour() < businessToHour ||
-    (nowJst.hour() === businessToHour && nowJst.minute() < businessToMin)
+    nowJst.isBefore(closeTimeToday)
 
   if (isEarlyMorning) {
     businessBaseJst = businessBaseJst.subtract(1, 'day')
   }
 }
 
-    
 /* =========================
    window 作成（JST基準 → 最後にUTC変換）
 ========================= */
@@ -288,7 +290,7 @@ for (const slot of slots) {
 
 const unique = [...new Set(result)]
 
-unique.sort()
+unique.sort((a, b) => a.localeCompare(b))
 
 return NextResponse.json(unique)
 

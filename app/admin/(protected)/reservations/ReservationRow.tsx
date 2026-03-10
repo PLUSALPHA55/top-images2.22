@@ -35,9 +35,10 @@ export default function ReservationRow({
   const isCompleted = status === 'completed'
   const isCanceled = status === 'canceled'
 
-  const now = dayjs()
-  const minutesUntil = dayjs(start_time).diff(now, 'minute')
-  const isSoon = minutesUntil >= 0 && minutesUntil <= 60
+const now = dayjs.utc()
+const minutesUntil = dayjs.utc(start_time).diff(now, 'minute')
+
+const isSoon = minutesUntil >= 0 && minutesUntil <= 60
 
   const safeVisit = visit_count ?? 0
 
