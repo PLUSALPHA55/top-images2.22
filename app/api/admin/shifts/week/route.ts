@@ -115,6 +115,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'girls_fetch_failed' }, { status: 500 })
   }
 
+
   /* shifts - business_date基準 */
   const { data: shifts, error: shiftsErr } = await supabase
     .from('shifts')
@@ -132,6 +133,9 @@ export async function GET(req: Request) {
     .eq('shop_id', shopId)
     .gte('business_date', weekStartStr)
     .lt('business_date', weekEndStr)
+
+console.log('shopId', shopId)
+console.log('weekStart', weekStart)
 
   if (shiftsErr) {
     console.error('[ADMIN_SHIFTS_WEEK shifts]', shiftsErr)

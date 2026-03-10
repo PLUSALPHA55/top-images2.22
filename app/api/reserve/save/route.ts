@@ -51,35 +51,29 @@ export async function POST(req: Request) {
     // ==========================
     let customerId: string
 
-    const { data: existingCustomer } = await supabase
-      .from('customers')
-      .select('id')
-      .eq('phone', customer_phone)
-      .eq('shop_id', shop_id)
-      .single()
-
-    if (existingCustomer) {
-      customerId = existingCustomer.id
-    } else {
-      const { data: newCustomer, error: customerError } = await supabase
-        .from('customers')
-        .insert({
-          shop_id,
-          name: customer_name,
-          phone: customer_phone,
-        })
-        .select()
-        .single()
-
-      if (customerError || !newCustomer) {
-        return NextResponse.json(
-          { error: '顧客登録に失敗しました' },
-          { status: 500 }
-        )
-      }
-
-      customerId = newCustomer.id
+const { data: customerRow, error: customerError } = await supabase
+  .from('customers')
+  .upsert(
+    {
+      shop_id,
+      name: customer_name,
+      phone: customer_phone,
+    },
+    {
+      onConflict: 'shop_id,phone',
     }
+  )
+  .select()
+  .single()
+
+if (customerError || !customerRow) {
+  return NextResponse.json(
+    { error: '顧客登録に失敗しました' },
+    { status: 500 }
+  )
+}
+
+customerId = customerRow.id
 
     // ==========================
     // ② 指名料取得（安全参照）
@@ -92,7 +86,7 @@ export async function POST(req: Request) {
 
       const { data: feeRow } = await supabase
         .from('shop_nomination_fees')
-        .select('price')
+        .select('price, duration_minutes, name')
         .eq('shop_id', shop_id)
         .eq('type', nomination_type)
         .eq('is_active', true)
@@ -106,30 +100,39 @@ export async function POST(req: Request) {
     // ==========================
     const { data: course } = await supabase
       .from('courses')
-      .select('price')
+      .select('price, duration_minutes, name')
       .eq('id', course_id)
       .single()
 
     const basePrice = course?.price ?? 0
     const totalPrice = basePrice + nominationFee
 
+    console.log('course', course)
+console.log('course_id', course_id)
     // ==========================
     // ④ 予約保存（現在のDB構造準拠）
     // ==========================
     const { data, error } = await supabase
       .from('reservations')
-      .insert({
-        shop_id,
-        girl_id,
-        course_id,
-        start_time: start,
-        end_time: end,
-        customer_id: customerId,
-        nomination_type: safeNominationType,
-        nomination_fee: nominationFee,
-        total_price: totalPrice,
-        status: 'pending',
-      })
+.insert({
+  shop_id,
+  girl_id,
+  course_id,
+
+  course_name: course?.name ?? null,
+  course_minutes: course?.duration_minutes ?? null,
+
+  start_time: start,
+  end_time: end,
+
+  customer_id: customerId,
+
+  nomination_type: safeNominationType,
+  nomination_fee: nominationFee,
+
+  total_price: totalPrice,
+  status: 'pending',
+})
       .select()
       .single()
 

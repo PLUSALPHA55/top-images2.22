@@ -38,16 +38,14 @@ function normalizeBlocks(blocks: TimeBlock[]): TimeBlock[] {
 /* =========================================
    指定時刻に入れるか？
 ========================================= */
-
 export function canFitAtTime(params: {
   at: Date
   shift: ShiftRange
   blocks: TimeBlock[]
   shortestCourseMinutes: number
 }): FitResult {
+
   const { at, shift, blocks, shortestCourseMinutes } = params
-
-
 
   if (!at || !shift.start || !shift.end)
     return { ok: false, finishAt: null }
@@ -66,21 +64,28 @@ export function canFitAtTime(params: {
     .add(shortestCourseMinutes, 'minute')
     .toDate()
 
-  // 🔥 終了ピッタリOK（<=）
+  // 🔥 終了ピッタリOK
   if (finish.getTime() > shift.end.getTime())
     return { ok: false, finishAt: null }
 
   const safeBlocks = normalizeBlocks(blocks)
 
   for (const block of safeBlocks) {
-    const overlap =
-      at < block.end && finish > block.start
 
-    if (overlap)
-      return { ok: false, finishAt: null }
+    if (!block.start || !block.end) continue
+
+    // 🔥 予約終了まで完全ブロック（大手仕様）
+const overlap =
+  at < block.end &&
+  finish > block.start
+
+if (overlap)
+  return { ok: false, finishAt: null }
+
   }
 
   return { ok: true, finishAt: finish }
+
 }
 
 /* =========================================

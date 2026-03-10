@@ -184,11 +184,24 @@ console.log("🟡 TimeSelect_v1 girlId:", girlId)
      選択
   ========================================= */
 const handleSelect = (slot: SlotUi) => {
-  const base = `/shops/${shopId}/reserve/confirm?course_id=${course_id}`
-  const girlParam = girlId ? `&girl_id=${girlId}` : ''
+  const qs = new URLSearchParams()
 
-  const finalUrl =
-    `${base}${girlParam}&start=${encodeURIComponent(slot.startIso)}&end=${encodeURIComponent(slot.endIso)}`
+  qs.set('course_id', course_id)
+
+  if (girlId) {
+    qs.set('girl_id', girlId)
+  }
+
+  qs.set('start', slot.startIso)
+  qs.set('end', slot.endIso)
+
+  // ★ オプション引き継ぎ
+  const extras = new URLSearchParams(window.location.search).get('extras')
+  if (extras) {
+    qs.set('extras', extras)
+  }
+
+  const finalUrl = `/shops/${shopId}/reserve/confirm?${qs.toString()}`
 
   console.log("🔥 PUSH URL:", finalUrl)
 

@@ -8,7 +8,7 @@ type Girl = {
 
 type Course = {
   id: string
-  name: string
+  label: string
   duration_minutes: number
   base_price: number
   nomination_fee_free: number
@@ -82,15 +82,15 @@ export async function GET() {
     // ================================
     const { data: courses, error: coursesError } = await supabase
       .from('courses')
-      .select(`
-        id,
-        name,
-        duration_minutes,
-        base_price,
-        nomination_fee_free,
-        nomination_fee_nomination,
-        nomination_fee_main
-      `)
+.select(`
+  id,
+  label,
+  duration_minutes,
+  base_price,
+  nomination_fee_free,
+  nomination_fee_nomination,
+  nomination_fee_main
+`)
       .eq('shop_id', shopId)
       .eq('is_active', true)
       .order('sort_order')

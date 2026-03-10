@@ -1,3 +1,5 @@
+//app/shops/[shop_id]/reserve/confirm/page.tsx
+
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
@@ -5,6 +7,7 @@ import { useSearchParams, useRouter, useParams } from 'next/navigation'
 import { getSupabaseBrowser } from '@/lib/supabase/browser'
 import { formatReservationTime } from '@/lib/formatters/formatReservationTime'
 import { cn } from '@/lib/utils'
+import dayjs from 'dayjs'
 
 type Course = {
   id: string
@@ -27,19 +30,15 @@ type OptionRow = {
   is_active?: boolean | null
 }
 
-type NominationType = 'shimei' | 'honshimei'
-
 export default function ConfirmPage() {
   const router = useRouter()
   const search = useSearchParams()
   const params = useParams<{ shop_id: string }>()
   const supabase = getSupabaseBrowser()
-  
 
   const shop_id = params.shop_id
   const course_id = search.get('course_id')
   const girl_id = search.get('girl_id')
-
   const start = search.get('start')
   const end = search.get('end')
 
@@ -50,24 +49,25 @@ export default function ConfirmPage() {
   const [phone, setPhone] = useState('')
   const [authUser, setAuthUser] = useState<string | null>(null)
 
+  const [nominationFees, setNominationFees] = useState<Record<string, number>>({})
+  const [course, setCourse] = useState<Course | null>(null)
+  const [girl, setGirl] = useState<Girl | null>(null)
+  const [options, setOptions] = useState<OptionRow[]>([])
+  const [loading, setLoading] = useState(true)
+
+  const [nominationType, setNominationType] = useState<'nomination' | 'main' | null>(null)
+  const [selectedOptionIds, setSelectedOptionIds] = useState<Set<string>>(
+    () => new Set()
+  )
+
+  const canSubmit = nominationType !== null
+
   if (!shop_id || !course_id || !start || !end) {
     return <div className="p-6 text-center text-gray-500">不正なURLです</div>
   }
 
   const jst = formatReservationTime(start, end)
 
-  const [course, setCourse] = useState<Course | null>(null)
-  const [girl, setGirl] = useState<Girl | null>(null)
-  const [options, setOptions] = useState<OptionRow[]>([])
-  const [loading, setLoading] = useState(true)
-
-  const [nominationType, setNominationType] = useState<NominationType>('shimei')
-  const [selectedOptionIds, setSelectedOptionIds] = useState<Set<string>>(
-    () => new Set()
-  )
-  
-console.log('authUser:', authUser)
-console.log('girl_id:', girl_id)
   // --- Auth確認用 useEffect ---
   useEffect(() => {
     const checkAuth = async () => {
@@ -102,28 +102,27 @@ console.log('girl_id:', girl_id)
         const girlRes = girl_id
           ? await supabase
               .from('girls')
-              .select('id,name,shop_id')
+              .select('id,name,shop_id,shimei_fee,honshimei_fee')
               .eq('id', girl_id)
-              .eq('shop_id', shop_id)  // ← 必須
+              .eq('shop_id', shop_id)
               .maybeSingle()
           : { data: null, error: null }
 
         const optionsRes = girl_id
           ? await supabase
-              .from('course_options')
+              .from('girl_options')
               .select(`
-                id,
                 option_id,
-                shop_options!course_options_option_id_fkey (
+                shop_options (
                   id,
                   name,
-                  extra_price,
-                  extra_duration_min,
+                  price,
                   sort_order,
                   is_active
                 )
               `)
-              .eq('course_id', course_id)
+              .eq('shop_id', shop_id)
+              .eq('girl_id', girl_id)
           : { data: [], error: null }
 
         if (!aborted) {
@@ -137,6 +136,24 @@ console.log('girl_id:', girl_id)
                 .sort((a: any, b: any) => a.sort_order - b.sort_order)
             : []
 
+          const nominationRes = await supabase
+            .from('shop_nomination_fees')
+            .select('type, price, is_active')
+            .eq('shop_id', shop_id)
+            .eq('is_active', true)
+
+          const nominationMap: Record<string, number> = {}
+          nominationRes.data?.forEach((n) => {
+  if (n.type === 'main' || n.type === '本指名' || n.type === 'main_nomination') {
+    nominationMap['main'] = n.price
+  } else if (n.type === 'nomination' || n.type === '指名' || n.type === 'net_nomination') {
+    nominationMap['nomination'] = n.price
+  } else {
+    nominationMap[n.type] = n.price
+  }
+})
+
+          setNominationFees(nominationMap)
           setOptions(normalizedOptions)
         }
       } catch (e) {
@@ -150,17 +167,22 @@ console.log('girl_id:', girl_id)
       }
     }
     load()
-    return () => { aborted = true }
+    return () => {
+      aborted = true
+    }
   }, [course_id, girl_id, shop_id, supabase])
 
   const basePrice = course?.base_price ?? 0
 
+  const actualMinutes = useMemo(() => {
+    if (!start || !end) return 0
+    return dayjs(end).diff(dayjs(start), 'minute')
+  }, [start, end])
+
   const nominationFee = useMemo(() => {
-    if (!girl_id) return 0
-    const shimei = Number(girl?.shimei_fee ?? 0)
-    const hon = Number(girl?.honshimei_fee ?? 0)
-    return nominationType === 'honshimei' ? hon : shimei
-  }, [girl_id, girl, nominationType])
+    if (!nominationType) return 0
+    return Number(nominationFees[nominationType] ?? 0)
+  }, [nominationType, nominationFees])
 
   const optionsSum = useMemo(() => {
     if (!girl_id) return 0
@@ -173,9 +195,9 @@ console.log('girl_id:', girl_id)
   }, [girl_id, selectedOptionIds, options])
 
   const totalPrice = useMemo(() => {
-    if (!girl_id) return basePrice
+    if (!girl) return basePrice
     return basePrice + nominationFee + optionsSum
-  }, [girl_id, basePrice, nominationFee, optionsSum])
+  }, [girl, basePrice, nominationFee, optionsSum])
 
   const toggleOption = (id: string) => {
     setSelectedOptionIds((prev) => {
@@ -186,134 +208,69 @@ console.log('girl_id:', girl_id)
     })
   }
 
-  // --- 本番版 onReserve ---
-  const normalizePhone = (phone: string) => phone.replace(/\D/g, '')
-
   const onReserve = async () => {
+    if (!nominationType) {
+      alert('指名を選択してください')
+      return
+    }
     if (!course) return
     if (!isFree && !girl) return
 
-    let customerId: string
-
-    // 🔐 ログイン済み
-    if (authUser) {
-      const { data: existing } = await supabase
-        .from('customers')
-        .select('id')
-        .eq('shop_id', shop_id)
-        .eq('auth_user_id', authUser)
-        .maybeSingle()
-
-      if (existing) {
-        customerId = existing.id
-      } else {
-        const { data: created } = await supabase
-          .from('customers')
-          .insert({
-            shop_id,
-            auth_user_id: authUser,
-            is_active: true,
-          })
-          .select()
-          .single()
-
-        if (!created) {
-          alert('顧客登録失敗')
-          return
-        }
-        customerId = created.id
-      }
-    } else {
-      // 🔐 未ログイン
-      if (!name || !phone) {
-        alert('名前と電話番号を入力してください')
-        return
-      }
-
-      const normalized = normalizePhone(phone)
-
-      const { data: existing } = await supabase
-        .from('customers')
-        .select('id')
-        .eq('shop_id', shop_id)
-        .eq('phone', normalized)
-        .maybeSingle()
-
-      if (existing) {
-        customerId = existing.id
-      } else {
-        const { data: created } = await supabase
-          .from('customers')
-          .insert({
-            shop_id,
-            name,
-            phone: normalized,
-            is_active: true,
-          })
-          .select()
-          .single()
-
-        if (!created) {
-          alert('顧客登録失敗')
-          return
-        }
-        customerId = created.id
-      }
-    }
-
-    // ⛔ 1時間以内連続予約制限
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
-
-    const { data: recent } = await supabase
-      .from('reservations')
-      .select('id')
-      .eq('shop_id', shop_id)
-      .eq('customer_id', customerId)
-      .gte('created_at', oneHourAgo)
-
-    if (recent && recent.length > 0) {
-      alert('短時間での連続予約はできません')
+    // 🔐 未ログイン時のバリデーション
+    if (!name || !phone) {
+      alert('名前と電話番号を入力してください')
       return
     }
 
-    const option_ids: Record<string, true> = {}
-    if (!isFree) {
-      for (const id of selectedOptionIds) option_ids[id] = true
-    }
-
-    const payload = {
-      shop_id,
-      girl_id: girl_id ?? null,
-      course_id,
-      course_name: course.name ?? null,
-      customer_id: customerId,
-      price: totalPrice,
-      total_price: totalPrice,
-      option_price: isFree ? 0 : nominationFee + optionsSum,
-      start_time: start,
-      end_time: end,
-      status: 'pending',
-      display_status: 'pending',
-      channel: 'web',
-      option_ids,
-      created_at: new Date().toISOString(),
-    }
-
-    const { error } = await supabase.from('reservations').insert(payload)
-
-    if (error) {
-      alert(`保存失敗: ${error.message}`)
-      return
-    }
-
-    // 🔥 顧客統計更新
-    await supabase.rpc('increment_customer_reservation', {
-  customer_id_input: customerId,
-})
-
-    router.push(
-      `/shops/${shop_id}/reserve/complete?${search.toString()}&total=${totalPrice}`
+    // --- API経由での予約処理 ---
+    console.log("selectedOptionIds", selectedOptionIds)
+    const response = await fetch(
+      `/api/shops/${shop_id}/reserve`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          girl_id: girl_id ?? null,
+          start,
+          end,
+          course_id,
+          option_ids: Array.from(selectedOptionIds),
+          name,
+          phone,
+          nomination_type: nominationType,
+          total_price: totalPrice, // ← ★ 追加
+        }),
+      }
     )
+
+    const result = await response.json()
+
+    if (!response.ok) {
+      alert(result.error || '予約に失敗しました')
+      return
+    }
+
+    const reservationId = result.reservation_id
+
+    // ✅ complete に渡すクエリを統合
+    const qs = new URLSearchParams(search.toString())
+    qs.set('total', String(totalPrice))
+
+    if (isFree) {
+      qs.delete('nomination')
+      qs.delete('extras')
+    } else {
+      if (nominationType) qs.set('nomination', nominationType)
+      else qs.delete('nomination')
+
+      const extras = Array.from(selectedOptionIds)
+      if (extras.length > 0) qs.set('extras', extras.join(','))
+      else qs.delete('extras')
+    }
+
+    router.push(`/shops/${shop_id}/reserve/complete?${qs.toString()}`)
   }
 
   if (loading) return <div className="p-6 text-center">読み込み中...</div>
@@ -322,23 +279,23 @@ console.log('girl_id:', girl_id)
   return (
     <div className="p-6 max-w-md mx-auto">
       <div className="flex justify-end mb-2 text-xs">
-  {authUser ? (
-    <span className="text-green-600 font-bold">
-      ログイン中
-      <button
-        onClick={async () => {
-          await supabase.auth.signOut()
-          location.reload()
-        }}
-        className="ml-3 underline text-red-500"
-      >
-        ログアウト
-      </button>
-    </span>
-  ) : (
-    <span className="text-gray-400">未ログイン</span>
-  )}
-</div>
+        {authUser ? (
+          <span className="text-green-600 font-bold">
+            ログイン中
+            <button
+              onClick={async () => {
+                await supabase.auth.signOut()
+                location.reload()
+              }}
+              className="ml-3 underline text-red-500"
+            >
+              ログアウト
+            </button>
+          </span>
+        ) : (
+          <span className="text-gray-400">未ログイン</span>
+        )}
+      </div>
       <h1 className="text-2xl font-bold text-green-700 text-center mb-6">予約内容の確認</h1>
 
       <div className="bg-white border rounded-xl shadow p-6 space-y-4">
@@ -349,7 +306,6 @@ console.log('girl_id:', girl_id)
           </p>
         </div>
 
-        {/* --- 追加UI: 顧客情報 --- */}
         {!authUser && (
           <div className="pt-4 border-t space-y-3">
             <label className="text-xs text-gray-400">お客様情報（必須）</label>
@@ -372,7 +328,9 @@ console.log('girl_id:', girl_id)
 
         <div>
           <label className="text-xs text-gray-400">コース</label>
-          <p className="font-bold text-gray-700">{course.name}</p>
+          <p className="font-bold text-gray-700">
+            {actualMinutes}分
+          </p>
         </div>
 
         <div>
@@ -385,36 +343,36 @@ console.log('girl_id:', girl_id)
 
         {!isFree && (
           <div className="pt-4 border-t space-y-2">
-            <label className="text-xs text-gray-400">指名</label>
+            <label className="text-xs text-gray-400">指名※必須</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setNominationType('shimei')}
+                onClick={() => setNominationType('nomination')}
                 className={cn(
                   'py-3 rounded-lg text-sm font-bold border transition-all active:scale-95',
-                  nominationType === 'shimei'
+                  nominationType === 'nomination'
                     ? 'border-green-300 bg-green-50 text-green-700'
                     : 'border-gray-200 text-gray-500 hover:bg-gray-50'
                 )}
               >
-                指名
+                ネット指名
                 <span className="ml-2 text-xs font-semibold">
-                  +¥{Number(girl?.shimei_fee ?? 0).toLocaleString()}
+                  +¥{Number(nominationFees['nomination'] ?? 0).toLocaleString()}
                 </span>
               </button>
               <button
                 type="button"
-                onClick={() => setNominationType('honshimei')}
+                onClick={() => setNominationType('main')}
                 className={cn(
                   'py-3 rounded-lg text-sm font-bold border transition-all active:scale-95',
-                  nominationType === 'honshimei'
+                  nominationType === 'main'
                     ? 'border-green-300 bg-green-50 text-green-700'
                     : 'border-gray-200 text-gray-500 hover:bg-gray-50'
                 )}
               >
                 本指名
                 <span className="ml-2 text-xs font-semibold">
-                  +¥{Number(girl?.honshimei_fee ?? 0).toLocaleString()}
+                  +¥{Number(nominationFees['main'] ?? 0).toLocaleString()}
                 </span>
               </button>
             </div>
@@ -463,10 +421,14 @@ console.log('girl_id:', girl_id)
           </span>
         </div>
       </div>
-
       <button
         onClick={onReserve}
-        className="w-full mt-6 py-4 bg-green-600 text-white font-bold rounded-2xl shadow-lg active:scale-95 transition-all text-lg"
+        disabled={!canSubmit}
+        className={`w-full mt-6 py-4 font-bold rounded-2xl shadow-lg active:scale-95 transition-all text-lg ${
+          canSubmit
+            ? 'bg-green-600 text-white'
+            : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+        }`}
       >
         予約を確定する
       </button>

@@ -73,23 +73,39 @@ export async function POST(req: Request) {
         { status: 403 }
       )
     }
+/* =========================
+   ③ コース取得
+   ========================= */
 
-    /* =========================
-       ③ 予約作成
-       ========================= */
-    const { error: insertError } = await supabase
-      .from('reservations')
-      .insert({
-        shop_id,
-        customer_id,
-        girl_id,
-        course_id,
-        start_time,
-        end_time,
-        status: 'pending',
-        display_status: 'pending',
-        source: 'web',
-      })
+const { data: course } = await supabase
+  .from('courses')
+  .select('name, duration_minutes')
+  .eq('id', course_id)
+  .single()
+console.log('course_id', course_id)
+console.log('course', course)
+/* =========================
+   ④ 予約作成
+   ========================= */
+
+const { error: insertError } = await supabase
+  .from('reservations')
+  .insert({
+    shop_id,
+    customer_id,
+    girl_id,
+    course_id,
+
+    course_name: course?.name ?? null,
+    course_minutes: course?.duration_minutes ?? null,
+
+    start_time,
+    end_time,
+
+    status: 'pending',
+    display_status: 'pending',
+    source: 'web',
+  })
 
     if (insertError) {
       console.error('[reserve:insert]', insertError)

@@ -75,38 +75,52 @@ export default function InstantHimeSection({ shopId }: { shopId: string }) {
     fetchData()
   }, [shopId, selectedIso])
 
-  /* ===================================================
-     並び順（Hook）
-  =================================================== */
+/* ===================================================
+   並び順（Hook）
+=================================================== */
 
-  const sortedGirls = useMemo(() => {
-    const groupMap: Record<InstantStatus, number> = {
-      available: 0,
-      next: 1,
-      closed: 2,
+const sortedGirls = useMemo(() => {
+  const groupMap: Record<InstantStatus, number> = {
+    available: 0,
+    next: 1,
+    closed: 2,
+  }
+
+  const timeOf = (g: Girl): number => {
+    if (g.instant_status === 'available') {
+      return g.shift_start
+        ? dayjs(g.shift_start).valueOf()
+        : Number.MAX_SAFE_INTEGER
     }
 
-    const timeOf = (g: Girl): number => {
-      if (g.instant_status === 'available') {
-        return g.shift_start
-          ? dayjs(g.shift_start).valueOf()
-          : Number.MAX_SAFE_INTEGER
-      }
-      if (g.instant_status === 'next') {
-        return g.next_time
-          ? dayjs(g.next_time, 'HH:mm').valueOf()
-          : Number.MAX_SAFE_INTEGER
-      }
-      return Number.MAX_SAFE_INTEGER
+    if (g.instant_status === 'next') {
+      return g.next_time
+        ? dayjs(g.next_time, 'HH:mm').valueOf()
+        : Number.MAX_SAFE_INTEGER
     }
 
-    return [...girls].sort((a, b) => {
-      const groupDiff =
-        groupMap[a.instant_status] - groupMap[b.instant_status]
-      if (groupDiff !== 0) return groupDiff
-      return timeOf(a) - timeOf(b)
-    })
-  }, [girls])
+    return Number.MAX_SAFE_INTEGER
+  }
+
+  return [...girls].sort((a, b) => {
+    const groupDiff =
+      groupMap[a.instant_status] - groupMap[b.instant_status]
+
+    if (groupDiff !== 0) return groupDiff
+
+    return timeOf(a) - timeOf(b)
+  })
+}, [girls])
+
+/* ===================================================
+   即ヒメのみ表示
+=================================================== */
+
+const instantGirls = useMemo(() => {
+  return sortedGirls.filter(
+    (g) => g.instant_status === 'available'
+  )
+}, [sortedGirls])
 
   /* ===================================================
      30分刻み（Hook）
@@ -193,12 +207,11 @@ export default function InstantHimeSection({ shopId }: { shopId: string }) {
         onPointerLeave={cardScroll.onPointerUp}
         className="flex gap-3 overflow-x-auto no-scrollbar pb-2 select-none cursor-grab"
       >
-        {sortedGirls.map((g) => {
+        {instantGirls.map((g) => {
           const comment =
             typeof g.tag === 'string' && g.tag.trim() !== ''
               ? g.tag.trim()
               : null
-
           return (
             <div
               key={g.id}

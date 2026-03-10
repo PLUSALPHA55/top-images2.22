@@ -20,7 +20,7 @@ export async function GET(req: Request) {
 
     const supabase = createClient()
 
-    const now = dayjs().toDate()
+    const now = dayjs.utc().toDate()
     const today = dayjs().format('YYYY-MM-DD')
     const isToday = date === today
 
@@ -37,7 +37,7 @@ export async function GET(req: Request) {
       .from('shifts')
       .select('therapist_id, start_time, end_time')
       .eq('shop_id', shopId)
-      .eq('date', date)
+      .eq('business_date', date)
       .eq('status', 'time')
 
     if (!shiftsRaw || shiftsRaw.length === 0) {
@@ -49,13 +49,13 @@ export async function GET(req: Request) {
     /* ===============================
        3) 予約取得
     =============================== */
-    const shiftStartMin = dayjs(
-      Math.min(...shiftsRaw.map(s => new Date(s.start_time).getTime()))
-    ).startOf('day').toISOString()
+   const shiftStartMin = dayjs.utc(
+  Math.min(...shiftsRaw.map(s => dayjs.utc(s.start_time).valueOf()))
+).startOf('day').toISOString()
 
-    const shiftEndMax = dayjs(
-      Math.max(...shiftsRaw.map(s => new Date(s.end_time).getTime()))
-    ).add(1, 'day').toISOString()
+const shiftEndMax = dayjs.utc(
+  Math.max(...shiftsRaw.map(s => dayjs.utc(s.end_time).valueOf()))
+).add(1, 'day').toISOString()
 
     const { data: reservationsRaw } = await supabase
       .from('reservations')
@@ -97,17 +97,17 @@ export async function GET(req: Request) {
       const shiftRows = shiftsRaw.filter(s => s.therapist_id === id)
       if (!shiftRows.length) return null
 
-      const shiftStartDate = dayjs(shiftRows[0].start_time).toDate()
-      const shiftEndDate = dayjs(shiftRows[0].end_time).toDate()
+      const shiftStartDate = dayjs.utc(shiftRows[0].start_time).toDate()
+      const shiftEndDate = dayjs.utc(shiftRows[0].end_time).toDate()
 
       const shift = { start: shiftStartDate, end: shiftEndDate }
 
       const blocks = reservations
-        .filter(r => r.girl_id === id)
-        .map(r => ({
-          start: dayjs(r.start_time).toDate(),
-          end: dayjs(r.end_time).toDate(),
-        }))
+      .filter(r => r.girl_id === id)
+      .map(r => ({
+       start: dayjs.utc(r.start_time).toDate(),
+       end: dayjs.utc(r.end_time).toDate(),
+       }))
         .filter(b => b.start < b.end)
 
       const status = computeInstantStatus({

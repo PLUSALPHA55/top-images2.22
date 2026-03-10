@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { normalizePhone } from '@/lib/utils/normalizePhone'
 
 /* =========================================================
-   GET: 予約一覧（owner固定）
+   GET: 予約一覧（元の時間順を維持）
    ========================================================= */
 export async function GET() {
   const supabase = createClient()
@@ -36,7 +36,7 @@ export async function GET() {
         girl:girl_id(id,name)
       `)
       .eq('shop_id', shop.id)
-      .order('start_time', { ascending: false })
+      .order('start_time', { ascending: false }) // 元の「接客開始時間順」を維持
 
     if (error)
       return NextResponse.json({ error: 'FETCH_FAILED' }, { status: 500 })
@@ -49,7 +49,7 @@ export async function GET() {
 }
 
 /* =========================================================
-   POST: 予約作成（完全二重ロック + スナップショット保存）
+   POST: 予約作成（オプションのスナップショット保存を追加）
    ========================================================= */
 export async function POST(req: Request) {
   const supabase = createClient()
@@ -72,6 +72,7 @@ export async function POST(req: Request) {
       course_id,
       status,
       channel,
+      option_ids = [], // ★ オプションID配列の受け取り
       is_admin_force = false
     } = body
 
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'INVALID_INPUT' }, { status: 400 })
 
     /* ===============================
-       🔒 重複チェック（数学的判定）
+        🔒 重複チェック
        =============================== */
     if (girl_id) {
       const { data: overlap } = await supabase
@@ -97,10 +98,9 @@ export async function POST(req: Request) {
     }
 
     /* ===============================
-       顧客処理
+        顧客処理
        =============================== */
     let customerId: string | null = null
-
     if (phone?.trim()) {
       const normalized = normalizePhone(phone)
       if (!normalized)
@@ -120,6 +120,7 @@ export async function POST(req: Request) {
 
       customerId = customer.id
 
+      // NGチェック
       if (girl_id && !is_admin_force) {
         const { data: ng } = await supabase
           .from('customer_ng_girls')
@@ -135,10 +136,9 @@ export async function POST(req: Request) {
     }
 
     /* ===============================
-       🔥 コーススナップショット取得
+        🔥 コーススナップショット取得
        =============================== */
     let snapshot = {}
-
     if (course_id) {
       const { data: course } = await supabase
         .from('courses')
@@ -147,15 +147,12 @@ export async function POST(req: Request) {
         .single()
 
       if (course) {
-        snapshot = {
-          course_name: course.name,
-          price: course.base_price
-        }
+        snapshot = { course_name: course.name, price: course.base_price }
       }
     }
 
     /* ===============================
-       予約作成
+        予約本体の作成
        =============================== */
     const { data: reservation, error } = await supabase
       .from('reservations')
@@ -174,16 +171,35 @@ export async function POST(req: Request) {
       .select()
       .single()
 
-    if (error) {
-      if ((error as any).code === '23P01')
-        return NextResponse.json({ error: 'TIME_OVERLAP' }, { status: 409 })
-
+    if (error || !reservation) {
       return NextResponse.json({ error: 'RESERVATION_CREATE_FAILED' }, { status: 500 })
+    }
+
+    /* ===============================
+        ★ オプションの保存（今回の核心）
+       =============================== */
+    if (Array.isArray(option_ids) && option_ids.length > 0) {
+      const { data: masters } = await supabase
+        .from('shop_options')
+        .select('*')
+        .in('id', option_ids)
+
+      if (masters && masters.length > 0) {
+        const rows = masters.map(m => ({
+          reservation_id: reservation.id,
+          option_id: m.id,
+          name: m.name,
+          extra_price: m.price ?? 0,
+          extra_duration_min: m.duration_minutes ?? 0
+        }))
+        await supabase.from('reservation_options').insert(rows)
+      }
     }
 
     return NextResponse.json({ success: true, reservation })
 
-  } catch {
+  } catch (e) {
+    console.error(e)
     return NextResponse.json({ error: 'SERVER_ERROR' }, { status: 500 })
   }
 }

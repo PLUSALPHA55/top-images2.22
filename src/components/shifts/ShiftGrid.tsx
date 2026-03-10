@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import ShiftCell from './ShiftCell'
 import ShiftEditModal from './ShiftEditModal'
 import { useSaveShifts } from '@/hooks/admin/shifts/useSaveShifts'
+import dayjs from '@/lib/dayjs'
 
 type Shift = {
   id: string
@@ -40,17 +41,15 @@ type Props = {
 const WEEK = ['日', '月', '火', '水', '木', '金', '土']
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
-const toJstDate = (ymd: string) => new Date(`${ymd}T00:00:00+09:00`)
+const toJstDate = (ymd: string) =>
+  dayjs(ymd).startOf('day').toDate()
+
 const addDays = (ymd: string, days: number) => {
-  const d = toJstDate(ymd)
-  d.setDate(d.getDate() + days)
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+const d = dayjs(ymd).add(days, 'day')
+  return d.format('YYYY-MM-DD')
 }
 
-const toJstHm = (iso: string) => {
-  const d = new Date(iso)
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-}
+const toJstHm = (iso: string) => dayjs(iso).format('HH:mm')
 
 type ModalState =
   | { open: false }
@@ -72,17 +71,11 @@ export default function ShiftGrid({
   const router = useRouter()
   const { save } = useSaveShifts()
 
-  /* =========================
-     今日基準7日間
-  ========================= */
   const days = useMemo(
     () => Array.from({ length: 7 }, (_, i) => toJstDate(addDays(weekStart, i))),
     [weekStart]
   )
 
-  /* =========================
-     Grid Layout（固定）
-  ========================= */
   const gridStyle = useMemo(
     () => ({
       display: 'grid' as const,
@@ -94,9 +87,6 @@ export default function ShiftGrid({
   const [modal, setModal] = useState<ModalState>({ open: false })
   const [toast, setToast] = useState<string | null>(null)
 
-  /* =========================
-     保存処理
-  ========================= */
   const handleSave = async () => {
     if (!modal.open) return
 
@@ -138,7 +128,6 @@ export default function ShiftGrid({
 
   return (
     <div className="overflow-x-auto">
-      {/* ===== ヘッダー ===== */}
       <div style={gridStyle} className="border-b border-gray-400">
         <div />
 
@@ -166,35 +155,32 @@ export default function ShiftGrid({
         })}
       </div>
 
-      {/* ===== 本体 ===== */}
       {girls.map((girl) => (
         <div key={girl.id} style={gridStyle} className="border-b">
-          {/* 🔥 キャスト中央寄せ */}
           <div className="px-2 py-2 text-center font-medium">
             {girl.name}
           </div>
 
           {days.map((d) => {
-            const ymd = `${d.getFullYear()}-${pad2(
-              d.getMonth() + 1
-            )}-${pad2(d.getDate())}`
+            const ymd = dayjs(d).format('YYYY-MM-DD')
 
-            const row = girl.shifts.find((s) => s.date === ymd)
+const row = girl.shifts.find((s) => s.date === ymd)
 
-            const display: DisplayShift[] = !row
-              ? []
-              : row.status === 'holiday'
-              ? [{ type: 'holiday', memo: row.memo ?? undefined }]
-              : row.start_at && row.end_at
-              ? [
-                  {
-                    type: 'time',
-                    start: toJstHm(row.start_at),
-                    end: toJstHm(row.end_at),
-                    memo: row.memo ?? undefined,
-                  },
-                ]
-              : []
+const display: DisplayShift[] =
+  !row
+    ? []
+    : row.status === 'holiday'
+    ? [{ type: 'holiday', memo: row.memo ?? undefined }]
+    : row.start_at && row.end_at
+    ? [
+        {
+          type: 'time',
+          start: toJstHm(row.start_at),
+          end: toJstHm(row.end_at),
+          memo: row.memo ?? undefined,
+        },
+      ]
+    : []
 
             return (
               <ShiftCell
@@ -223,10 +209,8 @@ export default function ShiftGrid({
         businessFrom={businessFrom}
         businessTo={businessTo}
         onChange={(next) =>
-          
           modal.open && setModal({ ...modal, editedShifts: next })
         }
-        
         onClose={() => setModal({ open: false })}
         onSave={handleSave}
       />

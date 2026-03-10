@@ -40,7 +40,6 @@ type ReservationRow = {
   girl_id: string
   start_time: string
   end_time: string
-  status: 'pending' | 'confirmed'
 }
 
 /* =========================
@@ -68,14 +67,25 @@ export async function GET(
     /* =========================
        1️⃣ 営業時間取得
     ========================= */
-
-    const { data: shopProfile } = await supabase
-      .from('shop_profiles')
-      .select('business_from, business_to')
-      .eq('shop_id', shopId)
-      .single()
+const { data: shopProfile } = await supabase
+.from('shop_profiles')
+.select('business_from, business_to')
+.eq('shop_id', shopId)
+.single()
+const { data: settings } = await supabase
+  .from('shop_settings')
+  .select('reservation_interval_minutes, reservation_buffer_minutes')
+  .eq('shop_id', shopId)
+  .maybeSingle()
 
     if (!shopProfile) return NextResponse.json([])
+
+const intervalMinutes =
+  settings?.reservation_interval_minutes ?? 30
+
+const bufferMinutes =
+  settings?.reservation_buffer_minutes ?? 0
+
 
     const businessFrom = shopProfile.business_from.slice(0, 5)
     const businessTo = shopProfile.business_to.slice(0, 5)
@@ -193,17 +203,25 @@ const shiftRows = (shifts ?? []) as ShiftRow[]
 
     let resvQuery = supabase
       .from('reservations')
-      .select('girl_id, start_time, end_time, status')
+      .select('girl_id,start_time,end_time')
       .eq('shop_id', shopId)
       .in('status', ['pending', 'confirmed'])
-      .lt('start_time', windowEnd.toISOString())
-      .gt('end_time', windowStart.toISOString())
+      .lt('start_time', windowEndIso)
+      .gt('end_time', windowStartIso)
 
     if (staffId) resvQuery = resvQuery.eq('girl_id', staffId)
 
     const { data: reservations } = await resvQuery
     const resvRows = (reservations ?? []) as ReservationRow[]
 
+     const reservationMap = new Map<string, ReservationRow[]>()
+
+for (const r of resvRows) {
+  if (!reservationMap.has(r.girl_id)) {
+    reservationMap.set(r.girl_id, [])
+  }
+  reservationMap.get(r.girl_id)!.push(r)
+}
     /* =========================
        5️⃣ スロット生成
     ========================= */
@@ -228,13 +246,16 @@ const clippedEnd = sEnd.isAfter(windowEnd)
 
 if (clippedEnd.valueOf() <= clippedStart.valueOf()) continue
 
-      const blocks =
-        resvRows
-          .filter((r) => r.girl_id === shift.therapist_id)
-          .map((r) => ({
-            start: dayjs.utc(r.start_time).toDate(),
-            end: dayjs.utc(r.end_time).toDate(),
-          })) ?? []
+const girlReservations =
+  reservationMap.get(shift.therapist_id) ?? []
+
+const blocks =
+  girlReservations.map((r) => ({
+    start: dayjs.utc(r.start_time).toDate(),
+    end: dayjs.utc(r.end_time)
+      .add(bufferMinutes, 'minute')
+      .toDate(),
+  }))
 
 console.log('ENGINE_INPUT', {
   shiftStart: clippedStart.toISOString(),
@@ -242,24 +263,35 @@ console.log('ENGINE_INPUT', {
   shortestCourseMinutes,
   blocks,
 })
-      const slots = generateAvailableSlots({
-        shift: {
-          start: clippedStart.toDate(),
-          end: clippedEnd.toDate(),
-        },
-        blocks,
-        intervalMinutes: 30,
-        shortestCourseMinutes,
-      })
 
-      for (const slot of slots) {
-        result.push(dayjs(slot).format('HH:mm'))
-      }
+const slots = generateAvailableSlots({
+  shift: {
+    start: clippedStart.toDate(),
+    end: clippedEnd.toDate(),
+  },
+  blocks,
+  intervalMinutes: intervalMinutes,
+  shortestCourseMinutes,
+})
+
+const now = Date.now()
+
+for (const slot of slots) {
+
+  const t = slot.getTime()
+
+  if (t < now) continue
+
+  result.push(dayjs(t).format('HH:mm'))
+}
     }
 
-    return NextResponse.json(
-      Array.from(new Set(result)).sort()
-    )
+const unique = [...new Set(result)]
+
+unique.sort()
+
+return NextResponse.json(unique)
+
   } catch (e) {
     console.error('[AVAILABLE_TIMES_ERROR]', e)
     return NextResponse.json([])

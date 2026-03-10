@@ -52,7 +52,7 @@ export default function InstantHimeCard({ girlId, shopId }: Props) {
     )
   }
 
-  if (!data || data.status === 'off') return null
+  if (!data || data.status !== 'instant') return null
 
   const handleClick = () => {
     if (data.status === 'instant') {
@@ -73,17 +73,11 @@ export default function InstantHimeCard({ girlId, shopId }: Props) {
         </div>
       )}
 
-      {data.status === 'next' && data.next_at && (
-        <div className="mt-2 text-blue-600 font-bold">
-          次回 {data.next_at}〜
-        </div>
-      )}
-
-      {data.status === 'closed' && (
-        <div className="mt-2 text-gray-400">
-          本日受付終了
-        </div>
-      )}
+{data.status === 'instant' && (
+  <div className="mt-2 text-green-600 font-bold">
+    今すぐ案内可
+  </div>
+)}
     </div>
   )
 }

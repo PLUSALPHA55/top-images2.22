@@ -3,10 +3,9 @@
 import { useState, useTransition, useEffect } from 'react'
 import { updateReservationStatusAction } from '../../actions'
 
-
 type Props = {
   reservationId: string
-  // DBの status が null の可能性を許容し、設計の柔軟性を保つ
+  // DBの status が null の可能性を許容
   currentStatus: string | null
 }
 
@@ -21,12 +20,10 @@ export default function ReservationStatusSection({
   reservationId,
   currentStatus,
 }: Props) {
-  // 🟢 正解：null を吸収し、安全な初期ステータスをセット
   const [status, setStatus] = useState(currentStatus ?? 'pending')
   const [reason, setReason] = useState('')
   const [isPending, startTransition] = useTransition()
 
-  // 外部からの currentStatus 変更（再検証後など）に同期させる
   useEffect(() => {
     if (currentStatus) {
       setStatus(currentStatus)
@@ -35,10 +32,6 @@ export default function ReservationStatusSection({
 
   const isCancel = status === 'canceled'
   
-  // バリデーション：
-  // 1. 更新中ではない
-  // 2. ステータスが元から変更されている
-  // 3. キャンセルの場合は理由が入力されている
   const isDisabled =
     isPending ||
     status === currentStatus ||
@@ -57,38 +50,39 @@ export default function ReservationStatusSection({
     startTransition(async () => {
       try {
         await updateReservationStatusAction(formData)
-        // 必要に応じて成功通知などを入れる
+        alert('ステータスを更新しました')
       } catch (error) {
         console.error('[STATUS_UPDATE_ERROR]:', error)
+        alert('更新に失敗しました')
       }
     })
   }
 
   return (
-    <section className="bg-white p-4 rounded border space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider">
+    <section className="bg-white p-6 rounded-2xl border space-y-6">
+      <div className="flex items-center justify-between border-b pb-4">
+        <h3 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">
           ステータス管理
         </h3>
         {isPending && (
-          <span className="text-xs text-blue-600 animate-pulse font-medium">
+          <span className="text-[10px] text-blue-600 animate-pulse font-bold">
             サーバー通信中...
           </span>
         )}
       </div>
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-2">
         {STATUS_OPTIONS.map((opt) => (
           <button
             key={opt.value}
             type="button"
             onClick={() => setStatus(opt.value)}
             disabled={isPending}
-            className={`px-3 py-2 rounded border text-sm font-medium transition-all
+            className={`px-4 py-2 rounded-xl border-2 text-xs font-bold transition-all
               ${
                 status === opt.value
-                  ? 'bg-black text-white border-black shadow-sm'
-                  : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50 active:bg-gray-100'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-md'
+                  : 'bg-slate-50 text-slate-500 border-transparent hover:bg-slate-100'
               } ${isPending ? 'opacity-50 cursor-not-allowed' : ''}`}
           >
             {opt.label}
@@ -96,37 +90,34 @@ export default function ReservationStatusSection({
         ))}
       </div>
 
-      {/* キャンセル選択時のみ理由入力欄を表示 */}
       {isCancel && (
-        <div className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
-          <label className="text-xs font-bold text-red-600">
+        <div className="space-y-2">
+          <label className="text-[10px] font-bold text-rose-500 uppercase">
             キャンセル理由（必須）
           </label>
           <textarea
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            className="w-full border border-red-200 rounded p-3 text-sm focus:ring-1 focus:ring-red-400 outline-none transition"
+            className="w-full border-2 border-rose-50 bg-rose-50/30 rounded-xl p-3 text-xs font-bold outline-none focus:border-rose-100 transition"
             rows={2}
             placeholder="例：体調不良による日程変更のため"
           />
         </div>
       )}
 
-      <div className="flex justify-end pt-2">
-        <button
-          type="button"
-          disabled={isDisabled}
-          onClick={handleSubmit}
-          className={`px-6 py-2 rounded text-sm font-bold transition-all shadow-sm
-            ${
-              isDisabled
-                ? 'bg-gray-100 text-gray-400 cursor-not-allowed border border-gray-200'
-                : 'bg-blue-600 text-white hover:bg-blue-700 active:transform active:scale-95'
-            }`}
-        >
-          {isPending ? '保存中...' : 'この内容で更新する'}
-        </button>
-      </div>
+      <button
+        type="button"
+        disabled={isDisabled}
+        onClick={handleSubmit}
+        className={`w-full py-3 rounded-xl text-xs font-black transition-all shadow-lg
+          ${
+            isDisabled
+              ? 'bg-slate-100 text-slate-300 shadow-none'
+              : 'bg-blue-600 text-white hover:bg-blue-700 shadow-blue-100 active:scale-95'
+          }`}
+      >
+        {isPending ? '保存中...' : 'ステータスを更新する'}
+      </button>
     </section>
   )
 }

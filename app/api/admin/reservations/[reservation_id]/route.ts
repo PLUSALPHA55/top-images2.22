@@ -1,24 +1,98 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { normalizePhone } from '@/lib/utils/normalizePhone'
+import dayjs from 'dayjs'
+import utc from 'dayjs/plugin/utc'
+import timezone from 'dayjs/plugin/timezone'
 
-type PutBody = {
-  start_time: string
-  end_time: string
-  girl_id: string | null
-  course_id: string | null
-  total_price: number
-  channel: string | null
-  status: 'pending' | 'confirmed' | 'canceled'
-  cancel_reason?: string | null
-  customer: {
-    name: string
-    phone: string
-  }
-  option_ids: string[]
-  manual_adjustment: number
+dayjs.extend(utc)
+dayjs.extend(timezone)
+
+const TIMEZONE = 'Asia/Tokyo'
+
+// 型定義を更新
+export type PutBody = {
+  start_time?: string
+  end_time?: string
+  girl_id?: string | null
+  course_id?: string | null
+  total_price?: number | null
+  manual_adjustment?: number | null
+  channel?: string | null
+  status?: 'pending' | 'confirmed' | 'canceled' | 'completed'
+  nomination_type?: string | null
+  shop_memo?: string | null
+  customer?: { name?: string | null; phone?: string | null }
+  option_ids?: string[]
 }
 
+/* =========================================================
+   GET: 予約詳細の取得
+   ========================================================= */
+export async function GET(
+  _req: Request,
+  { params }: { params: { reservation_id: string } }
+) {
+  const supabase = createClient()
+  const { reservation_id } = params
+
+  const { data: reservation, error: resError } = await supabase
+    .from('reservations')
+    .select(`
+      *,
+      customer:customer_id ( id, name, phone ),
+      girl:girl_id ( id, name ),
+      course:course_id ( id, name, duration_minutes, base_price )
+    `)
+    .eq('id', reservation_id)
+    .single()
+
+  if (resError || !reservation) {
+    return NextResponse.json({ error: 'NOT_FOUND' }, { status: 404 })
+  }
+
+  // 予約に紐づく現在のオプションを取得
+  const { data: resOptions } = await supabase
+    .from('reservation_options')
+    .select('*')
+    .eq('reservation_id', reservation_id)
+
+  // ショップの有効な全オプションを取得
+  const { data: availableOptions } = await supabase
+    .from('shop_options')
+    .select('*')
+    .eq('shop_id', reservation.shop_id)
+    .eq('is_active', true)
+    .order('sort_order', { ascending: true })
+
+  const details = (resOptions ?? []).map(o => ({
+    option_id: o.option_id,
+    option_name: o.name,
+    price: o.extra_price
+  }))
+
+  const customerInfo = {
+    id: reservation.customer_id,
+    phone: reservation.customer_phone || (reservation.customer as any)?.phone || '',
+    name: reservation.customer_name || (reservation.customer as any)?.name || 'ゲスト'
+  }
+
+  return NextResponse.json({
+    reservation: {
+      ...reservation,
+      option_ids: details.map(d => d.option_id)
+    },
+    customer: customerInfo,
+    details,
+    selectedOptionIds: details.map(d => String(d.option_id)),
+    availableOptions: availableOptions ?? [],
+    visitLogs: [], // 必要に応じて別途ロジック追加
+    stats: { visit_count: 0 }
+  })
+}
+
+/* =========================================================
+   PUT: 予約内容の更新
+   ========================================================= */
 export async function PUT(
   req: Request,
   { params }: { params: { reservation_id: string } }
@@ -27,194 +101,94 @@ export async function PUT(
   const { reservation_id } = params
 
   try {
-    /* =============================
-       1️⃣ 認証確認
-    ============================== */
-    const { data: auth } = await supabase.auth.getUser()
-    if (!auth?.user) {
-      return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 })
-    }
-
     const body = (await req.json()) as PutBody
-
-    /* =============================
-       2️⃣ 既存予約取得（RLSが防壁）
-    ============================== */
-    const { data: existing } = await supabase
+    
+    // 1. まず現在の予約情報を取得して customer_id を特定する
+    const { data: currentRes } = await supabase
       .from('reservations')
-      .select('*')
+      .select('customer_id')
       .eq('id', reservation_id)
       .single()
 
-    if (!existing) {
-      return NextResponse.json({ error: 'NOT_FOUND' }, { status: 404 })
-    }
-
-    /* =============================
-       3️⃣ 重複チェック
-    ============================== */
-    if (body.girl_id) {
-      const { data: overlap } = await supabase
-        .from('reservations')
-        .select('id')
-        .eq('shop_id', existing.shop_id)
-        .eq('girl_id', body.girl_id)
-        .neq('id', reservation_id)
-        .in('status', ['confirmed', 'pending'])
-        .lt('start_time', body.end_time)
-        .gt('end_time', body.start_time)
-
-      if (overlap && overlap.length > 0) {
-        return NextResponse.json({ error: 'TIME_CONFLICT' }, { status: 409 })
-      }
-    }
-
-    /* =============================
-       4️⃣ 顧客統合
-    ============================== */
-    let customerId: string | null = null
-
-    if (body.customer.phone?.trim()) {
-      const normalizedPhone = normalizePhone(body.customer.phone)
-      if (!normalizedPhone) {
-        return NextResponse.json({ error: 'INVALID_PHONE' }, { status: 400 })
-      }
-
-      const { data: found } = await supabase
+    // 2. 顧客情報（名前）を更新する
+    if (currentRes?.customer_id && body.customer?.name) {
+      await supabase
         .from('customers')
-        .select('id')
-        .eq('shop_id', existing.shop_id)
-        .eq('phone', normalizedPhone)
-        .maybeSingle()
-
-      if (found) {
-        customerId = found.id
-      } else {
-        const { data: inserted } = await supabase
-          .from('customers')
-          .insert({
-            shop_id: existing.shop_id,
-            name: body.customer.name || 'ゲスト',
-            phone: normalizedPhone,
-          })
-          .select('id')
-          .single()
-
-        customerId = inserted?.id ?? null
-      }
+        .update({ name: body.customer.name })
+        .eq('id', currentRes.customer_id)
     }
 
-    /* =============================
-       5️⃣ 予約更新（UI確定値をそのまま保存）
-    ============================== */
+// 3. 予約本体の更新
+let formattedStartTime = undefined
+let formattedEndTime = undefined
 
-    const { error: updateError } = await supabase
-      .from('reservations')
-      .update({
-        start_time: body.start_time ?? existing.start_time,
-        end_time: body.end_time ?? existing.end_time,
-        girl_id: body.girl_id ?? existing.girl_id,
-        course_id: body.course_id ?? existing.course_id,
-        total_price: body.total_price, // ← APIで再計算しない
-        manual_adjustment: body.manual_adjustment ?? 0,
-        channel: body.channel ?? existing.channel,
-        status: body.status ?? existing.status,
-        cancel_reason:
-          body.cancel_reason !== undefined
-            ? body.cancel_reason
-            : existing.cancel_reason,
-        customer_id: customerId ?? existing.customer_id,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', reservation_id)
+if (body.start_time) {
+  formattedStartTime = dayjs(body.start_time).format()
+}
 
-    if (updateError) {
-      return NextResponse.json({ error: 'UPDATE_FAILED' }, { status: 500 })
-    }
+if (body.course_id && formattedStartTime) {
+  const { data: course } = await supabase
+    .from('courses')
+    .select('duration_minutes')
+    .eq('id', body.course_id)
+    .single()
 
-    /* =============================
-       6️⃣ オプション再構築
-    ============================== */
-    await supabase
-      .from('reservation_options')
-      .delete()
-      .eq('reservation_id', reservation_id)
+  const duration = Number(course?.duration_minutes ?? 0)
 
-    if (body.option_ids?.length > 0) {
-      await supabase.from('reservation_options').insert(
-        body.option_ids.map((id) => ({
-          reservation_id,
-          option_id: id,
-        }))
-      )
-    }
+  formattedEndTime = dayjs(formattedStartTime)
+    .add(duration, 'minute')
+    .format()
+}
 
-    /* =============================
-       7️⃣ ステータス変更ログ
-    ============================== */
-    if (existing.status !== body.status) {
-      await supabase.from('rule_logs').insert({
-        shop_id: existing.shop_id,
-        reservation_id,
-        rule_type: 'status_change',
-        before_value: existing.status,
-        after_value: body.status,
-        actor_type: 'admin',
-        actor_id: auth.user.id,
-        change_reason: body.cancel_reason ?? null,
-        logic_version: 1,
-        created_at: new Date().toISOString(),
-      })
-    }
+const updatePayload: any = {
+  girl_id: body.girl_id,
+  course_id: body.course_id,
+  start_time: formattedStartTime,
+  end_time: formattedEndTime,
+  total_price: body.total_price,
+  nomination_type: body.nomination_type,
+  shop_memo: body.shop_memo,
+  updated_at: dayjs().toISOString(),
+}
 
-    /* =============================
-       8️⃣ 顧客統計再計算（現仕様3択対応）
-    ============================== */
-    if (customerId) {
-      const { data: statsRows } = await supabase
-        .from('reservations')
-        .select('status, total_price')
-        .eq('shop_id', existing.shop_id)
-        .eq('customer_id', customerId)
+// status が送られてきた場合だけ更新
+if (body.status !== undefined) {
+  updatePayload.status = body.status
+}
 
-      if (statsRows) {
-        const visitCount = statsRows.filter(
-          (r) => r.status === 'confirmed'
-        ).length
+const { error: updateError } = await supabase
+  .from('reservations')
+  .update(updatePayload)
+  .eq('id', reservation_id)
 
-        const cancelCount = statsRows.filter(
-          (r) => r.status === 'canceled'
-        ).length
+if (updateError) throw updateError
 
-        const totalSpent = statsRows
-          .filter((r) => r.status === 'confirmed')
-          .reduce((sum, r) => sum + (r.total_price ?? 0), 0)
+    // 4. オプションの更新（削除 & 挿入）
+    if (Array.isArray(body.option_ids)) {
+      await supabase.from('reservation_options').delete().eq('reservation_id', reservation_id)
+      
+      if (body.option_ids.length > 0) {
+        const { data: masters } = await supabase
+          .from('shop_options')
+          .select('*')
+          .in('id', body.option_ids)
 
-        let creditScore = 100
-        creditScore -= cancelCount * 5
-        if (visitCount >= 5) creditScore += 5
-        if (visitCount >= 10) creditScore += 10
-        creditScore = Math.max(0, Math.min(120, creditScore))
-
-        await supabase.from('customer_stats').upsert(
-          {
-            shop_id: existing.shop_id,
-            customer_id: customerId,
-            visit_count: visitCount,
-            cancel_count: cancelCount,
-            total_spent: totalSpent,
-            ltv: totalSpent,
-            credit_score: creditScore,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'shop_id,customer_id' }
-        )
+        if (masters && masters.length > 0) {
+          const insertRows = masters.map(m => ({
+            reservation_id,
+            option_id: m.id,
+            name: m.name,
+            extra_price: m.price ?? 0,
+            extra_duration_min: m.duration_minutes ?? 0
+          }))
+          await supabase.from('reservation_options').insert(insertRows)
+        }
       }
     }
 
     return NextResponse.json({ ok: true })
   } catch (e) {
-    console.error(e)
+    console.error('Update Error:', e)
     return NextResponse.json({ error: 'SERVER_ERROR' }, { status: 500 })
   }
 }

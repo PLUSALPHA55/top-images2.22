@@ -340,7 +340,7 @@ export default function ReservationCreateClient() {
         channel: 'manual',
         is_admin_force: true,
         // option ids は次（reservation_options）で登録する前提
-        // selected_option_ids: selectedOptionIds,
+        selected_option_ids: selectedOptionIds,
         nomination_type: nominationType, // 使うならサーバ側で拾う（未使用なら無視されてもOK）
         manual_adjust: manualAdjust, // 同上（未使用なら無視されてもOK）
       }
